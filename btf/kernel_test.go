@@ -135,3 +135,46 @@ func TestCacheConcurrentModule(t *testing.T) {
 		qt.Assert(t, qt.Equals(specs[0], specs[i]))
 	}
 }
+
+func TestCacheConcurrentModuleTypes(t *testing.T) {
+	c := NewCache()
+	vmlinux, err := c.Kernel()
+	testutils.SkipIfNotSupported(t, err)
+	qt.Assert(t, qt.IsNil(err))
+
+	modules, err := c.Modules()
+	qt.Assert(t, qt.IsNil(err))
+	if len(modules) < 2 {
+		t.Skip("need two kernel modules with BTF")
+	}
+
+	// Module specs from one Cache share the vmlinux spec as their base.
+	// Inflate module types (and with them base types) at the same time as
+	// vmlinux types.
+	var wg sync.WaitGroup
+	errs := make(chan error, 3)
+	for _, name := range modules[:2] {
+		wg.Go(func() {
+			spec, err := c.Module(name)
+			if err != nil {
+				errs <- err
+				return
+			}
+			for _, err := range spec.All() {
+				if err != nil {
+					errs <- err
+					return
+				}
+			}
+		})
+	}
+	wg.Go(func() {
+		var task *Struct
+		errs <- vmlinux.TypeByName("task_struct", &task)
+	})
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		qt.Assert(t, qt.IsNil(err))
+	}
+}

@@ -280,7 +280,10 @@ func (d *decoder) inflateType(id TypeID) (typ Type, err error) {
 	}()
 
 	if id < d.firstTypeID {
-		return d.base.inflateType(id)
+		// The base may be shared by several split decoders, for example
+		// module specs from the same Cache. Take its lock. The lock order is
+		// split, then base. A base is never split, so it takes no other lock.
+		return d.base.typeByID(id)
 	}
 
 	if id == 0 {

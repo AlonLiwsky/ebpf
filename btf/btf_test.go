@@ -674,3 +674,60 @@ func BenchmarkInspektorGadget(b *testing.B) {
 		}
 	}
 }
+
+func TestSplitSpecsSharedBaseConcurrent(t *testing.T) {
+	// Split specs that share one base inflate base types at the same time.
+	// Cache.Module does this: all module specs share the vmlinux spec.
+	base, err := LoadSpec("testdata/btf_testmod.btf.base")
+	qt.Assert(t, qt.IsNil(err))
+
+	splits := make([]*Spec, 2)
+	for i := range splits {
+		splits[i], err = LoadSplitSpec("testdata/btf_testmod.btf", base)
+		qt.Assert(t, qt.IsNil(err))
+	}
+	firstSplitID := splits[0].d.firstTypeID
+
+	var wg sync.WaitGroup
+	errs := make(chan error, len(splits)+1)
+	for _, split := range splits {
+		wg.Go(func() {
+			for _, err := range split.All() {
+				if err != nil {
+					errs <- err
+					return
+				}
+			}
+			for id := TypeID(1); id < firstSplitID; id++ {
+				if _, err := split.TypeByID(id); err != nil {
+					errs <- err
+					return
+				}
+			}
+		})
+	}
+	wg.Go(func() {
+		for _, err := range base.All() {
+			if err != nil {
+				errs <- err
+				return
+			}
+		}
+	})
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		qt.Assert(t, qt.IsNil(err))
+	}
+
+	// Base types are still shared between the base and its splits.
+	for id := TypeID(1); id < firstSplitID; id++ {
+		want, err := base.TypeByID(id)
+		qt.Assert(t, qt.IsNil(err))
+		for _, split := range splits {
+			have, err := split.TypeByID(id)
+			qt.Assert(t, qt.IsNil(err))
+			qt.Assert(t, qt.Equals(have, want))
+		}
+	}
+}
